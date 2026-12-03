@@ -100,22 +100,62 @@ def rank_fuse(channels, cap):
             for name, evidence in ledger.items()}
 
 
-def domain_lane(postings, intent, candidates):
+def _labels(value):
+    if isinstance(value, (list, tuple)):
+        return {searchable(str(element)) for element in value}
+    return {searchable(str(value))}
+
+
+def _fact_tokens(intent):
     upstream = [intent.facts.get(name) for name in ('floor', 'weight_kg', 'volume_l', 'distance_km') if name in intent.facts]
-    def labels(value):
-        if isinstance(value, (list,tuple)):
-            return {searchable(str(element)) for element in value}
-        return {searchable(str(value))}
-    settings = set().union(*(labels(value) for value in upstream))
+    settings = set()
+    for value in upstream:
+        settings |= _labels(value)
+    return settings
+
+
+def domain_lane(postings, intent, candidates):
+    settings = _fact_tokens(intent)
     target = set(intent.positive)
     observations = {}
     for name in sorted(candidates):
         catalog = postings.documents[name]
-        fields = [labels(catalog['fields'][facet]) for facet in ('truck', 'platform', 'stairs')]
+        fields = [_labels(catalog['fields'][facet]) for facet in ('truck', 'platform', 'stairs')]
         available = set().union(*fields)
         intersects = settings & available
         aligned = {word for word in target if any(word in term for term in available)}
         if not intersects and not aligned:
             continue
         observations[name] = (len(intersects)*5+len(aligned))/(1+len(available))
+    return observations
+
+
+def backfill_lane(postings, intent, recalled, eligible):
+    """补车池：词面未命中，但半径、载重、容积与尾板等硬指标与本单相容的可见车次。
+
+    候选必须先通过可见性与排除词核验（在 service 层完成）。这里按本单事实做
+    硬性相容过滤与排序；时窗、楼层搬运员等业务裁决仍在策略层统一复核，
+    封车或改版后随可见清单与发布快照重新判定。
+    """
+    facts = intent.facts
+    weight = facts.get('weight_kg')
+    volume = facts.get('volume_l')
+    distance = facts.get('distance_km')
+    needs_platform = weight is not None and weight > 50
+    observations = {}
+    for name in sorted(eligible):
+        if name in recalled:
+            continue
+        truck = postings.documents[name]['fields']
+        if distance is not None and distance > truck['radius_km']:
+            continue
+        if weight is not None and weight > truck['remaining_kg']:
+            continue
+        if volume is not None and volume > truck['remaining_l']:
+            continue
+        if needs_platform and not truck['platform']:
+            continue
+        # 余量越宽裕的车次相容度越高，保证补车池内部排序稳定可解释。
+        slack = (truck['remaining_kg'] - (weight or 0)) + (truck['remaining_l'] - (volume or 0))
+        observations[name] = (1 + (1 if truck['platform'] else 0)) / (1 + slack)
     return observations

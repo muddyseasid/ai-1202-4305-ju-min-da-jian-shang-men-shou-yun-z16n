@@ -9,7 +9,7 @@
 | M1 | 来源登记 | 按来源编号和修订号记录提交，隔离格式异常及同版冲突。 | `src/bulkyround/truck_feed/service.py`、`src/bulkyround/truck_feed/manifest.py` | `tests/test_intake.py` |
 | M2 | 在线发布 | 事务提交当前索引、词典与授权指纹。撤回与收紧授权跨回滚保留。 | `src/bulkyround/collection_days/service.py`、`src/bulkyround/collection_days/reconcile.py` | `tests/test_edition.py` |
 | M3 | 查询理解 | 按生效窗口解读词典，以原文字符区间提供改写证据。 | `src/bulkyround/stair_request/service.py`、`src/bulkyround/stair_request/rewrite.py` | `tests/test_query.py` |
-| M4 | 多路检索 | 先检验可见范围，再融合文本倒排与第二条检索路径。 | `src/bulkyround/service_radius/service.py`、`src/bulkyround/service_radius/postings.py` | `tests/test_recall.py` |
+| M4 | 多路检索 | 先检验可见范围，再融合文本倒排、第二条检索路径与补车池，共用每单核验预算。 | `src/bulkyround/service_radius/service.py`、`src/bulkyround/service_radius/postings.py` | `tests/test_recall.py` |
 | M5 | 业务裁决 | 把候选裁决为可接受或排除，记录业务依据和必要的数值。 | `src/bulkyround/lift_constraints/service.py`、`src/bulkyround/lift_constraints/constraints_rules.py` | `tests/test_policy.py` |
 | M6 | 线上事件 | 把停用、授权、观测和预约事件绑定在对象修订与生效时刻上。 | `src/bulkyround/street_closures/service.py`、`src/bulkyround/street_closures/fold.py` | `tests/test_events.py` |
 | M7 | 响应记录 | 记载查询序号与裁决，产生可对账的结果及操作证据。 | `src/bulkyround/pickup_offer/service.py`、`src/bulkyround/pickup_offer/present.py` | `tests/test_receipt.py` |
@@ -28,5 +28,9 @@
 | TRAP-50 | 两条召回路径分数级差过大 | 采用秩融合，缩放后排序一致 | `src/bulkyround/service_radius/postings.py` | `tests/test_recall.py::TestRecall::test_rank_fusion_is_invariant_under_channel_scaling` |
 | TRAP-53 | 同批次其余请求有不同长度 | 按请求独立构造和裁决候选 | `src/bulkyround/pickup_offer/service.py` | `tests/test_receipt.py::TestReceipt::test_mixed_batch_matches_single_request` |
 | TRAP-54 | 词典更新时旧检索条目被复用 | 联动更新各阶段版本与输入指纹 | `src/bulkyround/collection_days/service.py` | `tests/test_receipt.py::TestReceipt::test_revision_invalidates_every_stage_and_returns_from_new_process` |
+| TRAP-61 | 热门词把不可用车次推到稀疏召回前列，深扫拖慢高峰响应 | 多路召回共用每单核验预算，秩融合后统一截断，已核实车次照常返回 | `src/bulkyround/service_radius/service.py` | `tests/test_recall.py::TestRecall::test_shared_verification_budget_truncates_deep_scan` |
+| TRAP-62 | 词语召回凑不齐时漏掉词面未命中的可用车 | 仅在有正向文本证据且未达预算时启用补车池，按半径、载重、容积与尾板硬指标补入并走统一裁决 | `src/bulkyround/service_radius/postings.py` | `tests/test_recall.py::TestRecall::test_backfill_admits_visible_trucks_without_textual_match` |
+| TRAP-63 | 封车或改版后补车池仍返回旧车次 | 补车池按实时可见快照与当前发布版逐查询重建，停用、收紧授权与改判同步生效 | `src/bulkyround/service_radius/service.py` | `tests/test_recall.py::TestRecall::test_blocked_truck_is_rejudged_out_of_backfill_pool`、`tests/test_recall.py::TestRecall::test_republished_truck_is_rejudged_in_backfill_pool` |
+| TRAP-64 | 无正向文本证据的查询借补车池放行越界候选 | 补车池以至少一路词语召回命中为前置条件，无证据时覆盖率为零 | `src/bulkyround/service_radius/service.py` | `tests/test_recall.py::TestRecall::test_backfill_never_fires_without_positive_text_evidence` |
 
 变动的完整示例在 `sample_data/truck-feed.json`。依次执行登记、发布、正常查询、线上事件、退化查询、增量发布及回滚，由 `demo` 在独立台账重放。

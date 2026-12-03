@@ -10,6 +10,7 @@ from bulkyround.domain import ROUTE, replay
 from bulkyround.http_api import dispatch
 from bulkyround.primitives import Problem
 from tests import Workspace
+from tests.test_recall import synthetic_row
 
 
 class TestReceipt(Workspace):
@@ -122,3 +123,27 @@ class TestReceipt(Workspace):
         self.assertEqual(summary['recent_receipts'],1)
         self.assertEqual(summary['by_edition'],{'1':1})
         self.assertTrue(summary['en_route_trucks']['crew_commitments_offered'])
+
+    def test_backfilled_truck_is_promised_with_provenance_and_reconciles(self):
+        # 词语召回凑不齐时，词面未命中但硬指标达标的可见车次补进可承诺结果，
+        # 并在回执中保留补车池来源；计数仍满足 considered = eligible + withheld。
+        lexical = [synthetic_row(f'lex-{index:02d}', label=f'旧家具收运车 {index}', at=self.at)
+                   for index in range(2)]
+        silent = {**synthetic_row('silent-good', label='静音工程保障单元', at=self.at,
+                                  tags=('备用',)),
+                  'body': '与旧物描述无字面重合的备用运力。'}
+        self.desk.stage({'batch': 'synthetic', 'rows': lexical + [silent]})
+        self.desk.release({'batch': 'synthetic', 'expected': 0,
+                           'aliases': self.case['aliases'], 'at': self.at})
+        answer = self.desk.lookup({**self.case['normal'], 'request': 'backfill-e2e',
+                                   'limit': 20}, self.reader)
+        self.assertEqual(answer['status'], 'matched')
+        backfilled = [row for row in answer['rows'] if row['key'] == 'silent-good']
+        self.assertEqual(len(backfilled), 1)
+        self.assertEqual(backfilled[0]['sources'], ['backfill'])
+        self.assertEqual(backfilled[0]['matched'], [])
+        self.assertEqual(backfilled[0]['reason'], 'WINDOW_PROMISABLE')
+        self.assertGreaterEqual(answer['retrieval_paths']['backfill'], 1)
+        metrics = answer['metrics']
+        self.assertEqual(metrics['considered'], metrics['eligible'] + metrics['withheld'])
+        self.assertEqual(metrics['considered'], 3)
